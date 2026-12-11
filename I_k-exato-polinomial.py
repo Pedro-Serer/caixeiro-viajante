@@ -12,7 +12,7 @@ def is_valid_path(perm, adj):
 
 
 def construct_j_set(graph):
-    """Passo 1a: Constroi J: trincas ordenadas (u, v, w) distintas com u->v e v->w."""
+    """Constroi J: todas as trincas ordenadas (u, v, w) de vertices distintos com u->v e v->w."""
     adj = {idx: viz for _, idx, viz in graph}
     valid_triplets = []
     indices = [idx for _, idx, _ in graph]
@@ -26,7 +26,7 @@ def construct_j_set(graph):
 
 
 def build_adj(triples, adj):
-    """Passo 1b: Constroi os arcos de ADJ entre indices de trincas em J."""
+    """Constroi os arcos de ADJ entre indices de trincas em J."""
     adj_triples = {i: [] for i in range(len(triples))}
 
     for i, j in itertools.product(range(len(triples)), repeat=2):
@@ -42,7 +42,7 @@ def build_adj(triples, adj):
 
 
 def build_pred(adj_triples):
-    """Passo 1c: Constroi PRED[u] (arestas reversas em ADJ)."""
+    """Constroi PRED[u] (arestas reversas em ADJ)."""
     m = len(adj_triples)
     pred = {u: [] for u in range(m)}
     for v, succs in adj_triples.items():
@@ -65,7 +65,7 @@ def bfs_alcancavel(start, grafo_dirigido):
 
 
 def dp_camadas_e_segmentos(adj_triples, pred, K):
-    """Passo 2: Calcula F_i(x), B_r(x) e W_d(x, y) sobre ADJ para cadeias de K trincas."""
+    """Calcula F_i(x), B_r(x) e W_d(x, y) sobre ADJ para cadeias de K trincas."""
     m = len(adj_triples)
 
     F_curr = {x: 1 for x in range(m)}
@@ -101,21 +101,14 @@ def dp_camadas_e_segmentos(adj_triples, pred, K):
     return camadas_F, camadas_B, W
 
 
+def calcular_N_K(camadas_F, K):
+    """Calcula N_K: total de cadeias validas de comprimento K em ADJ."""
+    return sum(camadas_F[K].values())
+
+
 def incompatibilidade_trincas(t1, t2):
     """Indicador Gamma(t1, t2): 1 se a ultima coordenada de t2 pertence a t1."""
     return 1 if t2[2] in t1 else 0
-
-
-def defeito_cadeia_indices(cadeia_indices, triples):
-    """Calcula r(C) = sum_{1 <= a < b <= K} Gamma(T_{i_a}, T_{i_b}) sobre indices de trincas."""
-    defeito = 0
-    k_len = len(cadeia_indices)
-    for a in range(k_len):
-        t_a = triples[cadeia_indices[a]]
-        for b in range(a + 1, k_len):
-            if triples[cadeia_indices[b]][2] in t_a:
-                defeito += 1
-    return defeito
 
 
 def menor_distancia_arcos(adj_triples, u, t, S_permitidos):
@@ -186,10 +179,7 @@ def construir_A_R(
 
 
 def construir_dag_e_testemunha_R(adj_triples, u, t, K, A_R):
-    """
-    Calcula F_R[r, v] e G_R[r, v], extrai a primeira testemunha C_0
-    e constroi o DAG compacto de R.
-    """
+    """Calcula F_R e G_R, extrai a testemunha cadeia_0 e constroi o DAG compacto de R."""
     m = len(adj_triples)
     if K < 1 or u not in A_R.get(1, set()) or t not in A_R.get(K, set()):
         return None
@@ -279,167 +269,7 @@ def extrair_bifurcacoes_dag(dag_R, pos_i, pos_j, bifurcacoes_set):
     return b_antes, b_depois
 
 
-def dp_divergencia_em_R(dag_R, cadeia_ref):
-    """
-    DP sobre o DAG de R:
-    H_R[r, v, d] com d in {0, 1} detecta se existe cadeia paralela distinta de cadeia_ref.
-    """
-    K = dag_R["K"]
-    u = dag_R["u"]
-    t = dag_R["t"]
-    succs_dag = dag_R["succs_dag"]
-    estados_ativos = dag_R["estados_ativos"]
-
-    if u not in estados_ativos.get(1, set()) or t not in estados_ativos.get(K, set()):
-        return False, None
-
-    H = defaultdict(lambda: defaultdict(lambda: [0, 0]))
-    pai = {}
-
-    d0 = 0 if u == cadeia_ref[0] else 1
-    H[1][u][d0] = 1
-    pai[(1, u, d0)] = None
-
-    for r in range(1, K):
-        alvo_prox = cadeia_ref[r]
-        for v in estados_ativos.get(r, set()):
-            for d_ant in (0, 1):
-                if H[r][v][d_ant] == 0:
-                    continue
-                for w in succs_dag.get((r, v), []):
-                    delta = 0 if w == alvo_prox else 1
-                    d_prox = d_ant | delta
-                    if H[r + 1][w][d_prox] == 0:
-                        H[r + 1][w][d_prox] = 1
-                        pai[(r + 1, w, d_prox)] = (r, v, d_ant)
-
-    if H[K][t][1] == 0:
-        return False, None
-
-    cadeia_1 = [None] * K
-    estado_atual = (K, t, 1)
-    while estado_atual is not None:
-        r_curr, v_curr, _ = estado_atual
-        cadeia_1[r_curr - 1] = v_curr
-        estado_atual = pai.get(estado_atual)
-
-    if None in cadeia_1 or cadeia_1 == cadeia_ref:
-        return False, None
-
-    return True, cadeia_1
-
-
-def reconhecer_paralelas_por_grupo(registros_grupo_base):
-    """Passo 4: Agrupa registros por (u, t) e identifica cadeias paralelas."""
-    grupos = defaultdict(list)
-    for reg in registros_grupo_base:
-        grupos[(reg["u"], reg["t"])].append(reg)
-
-    paralelas_K = defaultdict(list)
-    grupos_paralelos = {}
-
-    for (u, t), regs_grupo in grupos.items():
-        if not regs_grupo:
-            continue
-
-        C_0 = regs_grupo[0]["cadeia_0"]
-        C_1 = None
-
-        for reg in regs_grupo:
-            tem_div, cand_1 = dp_divergencia_em_R(reg["dag"], C_0)
-            if tem_div and cand_1 is not None and cand_1 != C_0:
-                C_1 = cand_1
-                break
-
-        if C_1 is not None:
-            grupos_paralelos[(u, t)] = {
-                "C_0": C_0,
-                "C_1": C_1,
-                "registros": regs_grupo,
-            }
-            for reg in regs_grupo:
-                paralelas_K[f"v{u}"].append(
-                    (
-                        reg["evento_nome"],
-                        reg["b_antes"],
-                        f"v{reg['par'][1]}",
-                        reg["b_depois"],
-                        f"v{reg['t']}",
-                        reg["cadeia_0"],
-                        C_1,
-                    )
-                )
-
-    return dict(paralelas_K), grupos_paralelos
-
-
-def materializar_cadeia_indices_uniao(u, t, K, estados_unificados, succs_unificados):
-    """
-    Passo 7: Materializa uma cadeia de indices de trincas (i_1, ..., i_K)
-    diretamente do DAG unificado (u, t) em tempo O(K).
-    """
-    if u not in estados_unificados.get(1, set()) or t not in estados_unificados.get(K, set()):
-        return None
-
-    cadeia_indices = [u]
-    atual = u
-    for r in range(1, K):
-        prox_camada = estados_unificados.get(r + 1, set())
-        escolhido = None
-        for w in succs_unificados.get((r, atual), ()):
-            if w in prox_camada:
-                escolhido = w
-                break
-        if escolhido is None:
-            return None
-        cadeia_indices.append(escolhido)
-        atual = escolhido
-
-    if cadeia_indices[-1] != t:
-        return None
-    return cadeia_indices
-
-
-def contar_originais_por_vale(u, t, K, regs_grupo, estados_unificados, succs_unificados):
-    """
-    Usa intersecao bit-a-bit de cobertura por arco e retorna o numero de cadeias
-    que chegam em `t` com `mask != 0` (cobertas por pelo menos um registro).
-    """
-    if not regs_grupo:
-        return 0
-    if u not in estados_unificados.get(1, set()) or t not in estados_unificados.get(K, set()):
-        return 0
-
-    cobertura_arco = defaultdict(int)
-    for idx, reg in enumerate(regs_grupo):
-        bit = 1 << idx
-        d = reg["dag"]
-        for (r, v), ws in d.get("succs_dag", {}).items():
-            for w in ws:
-                cobertura_arco[(r, v, w)] |= bit
-
-    todos_regs_mask = (1 << len(regs_grupo)) - 1
-    dp = {(u, todos_regs_mask): 1}
-
-    for r in range(1, K):
-        ndp = defaultdict(int)
-        prox_ativos = estados_unificados.get(r + 1, set())
-
-        for (v, mask_vivos), qtd in dp.items():
-            for w in succs_unificados.get((r, v), ()):
-                if w not in prox_ativos:
-                    continue
-                nova_mask = mask_vivos & cobertura_arco[(r, v, w)]
-                ndp[(w, nova_mask)] += qtd
-
-        dp = ndp
-        if not dp:
-            return 0
-
-    return sum(qtd for (v, mask), qtd in dp.items() if v == t and mask != 0)
-
-
-def construir_suporte2(
+def coletar_registros_por_par(
     triples,
     adj_triples,
     pred,
@@ -450,9 +280,7 @@ def construir_suporte2(
     S=None,
     restricoes_passo=None,
 ):
-    """
-    Executa os Passos 3 a 9 e retorna apenas o total de originais (`mask != 0`).
-    """
+    """Coleta os registros individuais (u, t, evento, pos, par, b_antes, b_depois, dag)."""
     m = len(triples)
     S_set = set(range(m)) if S is None else set(S)
     max_arcos = max(0, K - 1)
@@ -467,22 +295,26 @@ def construir_suporte2(
         for j in range(i + 1, K + 1):
             d = j - i
             for x in range(m):
-                if camadas_F[i][x] == 0:
+                f_ix = camadas_F[i][x]
+                if f_ix == 0:
                     continue
                 for y in range(m):
                     if not incompatibilidade_trincas(triples[x], triples[y]):
                         continue
-                    if W[d][x][y] == 0 or camadas_B[K - j + 1][y] == 0:
+                    w_d_xy = W[d][x][y]
+                    if w_d_xy == 0:
                         continue
-                    eventos.append(
-                        {
-                            "nome": f"par{idx_ev}",
-                            "x": x,
-                            "y": y,
-                            "pos": (i, j),
-                        }
-                    )
-                    idx_ev += 1
+                    b_suf_y = camadas_B[K - j + 1][y]
+                    if f_ix * w_d_xy * b_suf_y > 0:
+                        eventos.append(
+                            {
+                                "nome": f"par{idx_ev}",
+                                "x": x,
+                                "y": y,
+                                "pos": (i, j),
+                            }
+                        )
+                        idx_ev += 1
 
     cache_dist = {}
 
@@ -493,7 +325,7 @@ def construir_suporte2(
             cache_dist[chave] = d_min is not None and d_min <= max_arcos
         return cache_dist[chave]
 
-    registros_brutos = []
+    registros = []
 
     for u in range(m):
         for ev in eventos:
@@ -553,7 +385,7 @@ def construir_suporte2(
                     )
                 )
 
-                registros_brutos.append(
+                registros.append(
                     {
                         "u": u,
                         "t": v_fim,
@@ -567,31 +399,373 @@ def construir_suporte2(
                     }
                 )
 
+    return registros
+
+
+def construir_suporte2(registros_completos):
+    """
+    Consolida registros_completos por (u, t) em tempo estritamente polinomial:
+    (u, Bif_Antes_Unidas, Eventos_Posicionais, Distribuicao_Qtd_k, Bif_Depois_Unidas, t)
+    """
     grupos = defaultdict(list)
-    for reg in registros_brutos:
+    for reg in registros_completos:
         grupos[(reg["u"], reg["t"])].append(reg)
 
-    total_originais = 0
+    suporte2_K = defaultdict(list)
+    registros_consolidados = []
 
     for (u, t), regs_grupo in grupos.items():
         if not regs_grupo:
             continue
 
+        K = regs_grupo[0]["dag"]["K"]
+        b_antes_set = set()
+        b_depois_set = set()
+        eventos_grupo = []
+        marcadores_camada = defaultdict(set)
+
         estados_unificados = defaultdict(set)
         succs_unificados = defaultdict(set)
 
         for reg in regs_grupo:
+            b_antes_set.update(reg["b_antes"])
+            b_depois_set.update(reg["b_depois"])
+
+            pos_i, pos_j = reg["pos"]
+            x, y = reg["par"]
+            eventos_grupo.append((reg["evento_nome"], (pos_i, pos_j), (x, y)))
+
+            marcadores_camada[pos_i].add(x)
+            marcadores_camada[pos_j].add(y)
+
             dag = reg["dag"]
             for r, nos in dag["estados_ativos"].items():
                 estados_unificados[r].update(nos)
             for (r, v), vizs in dag["succs_dag"].items():
                 succs_unificados[(r, v)].update(vizs)
 
-        total_originais += contar_originais_por_vale(
-            u, t, K, regs_grupo, estados_unificados, succs_unificados
+        b_antes_unidas = sorted(b_antes_set, key=lambda s: int(s.split("_")[1]))
+        b_depois_unidas = sorted(b_depois_set, key=lambda s: int(s.split("_")[1]))
+        eventos_ordenados = sorted(eventos_grupo, key=lambda item: (item[1], item[2]))
+
+        # DP polinomial por camadas no DAG unificado: dp[r][v][k]
+        dp = {r: defaultdict(lambda: defaultdict(int)) for r in range(1, K + 1)}
+        ev_inicial = 1 if u in marcadores_camada[1] else 0
+        dp[1][u][ev_inicial] = 1
+
+        for r in range(1, K):
+            for v in estados_unificados[r]:
+                dist_k = dp[r][v]
+                if not dist_k:
+                    continue
+                for w in succs_unificados.get((r, v), ()):
+                    inc = 1 if w in marcadores_camada[r + 1] else 0
+                    for k, qtd in dist_k.items():
+                        dp[r + 1][w][k + inc] += qtd
+
+        distribuicao_k = dict(dp[K][t])
+        nomes_eventos = [ev[0] for ev in eventos_ordenados]
+
+        registros_consolidados.append(
+            {
+                "u": u,
+                "b_antes": b_antes_unidas,
+                "eventos": nomes_eventos,
+                "distribuicao_k": distribuicao_k,
+                "b_depois": b_depois_unidas,
+                "t": t,
+                "total_cadeias_unicas": sum(distribuicao_k.values()),
+                "cadeia_testemunha": regs_grupo[0]["cadeia_0"],
+            }
         )
 
-    return total_originais
+        suporte2_K[f"v{u}"].append(
+            (b_antes_unidas, nomes_eventos, distribuicao_k, b_depois_unidas, f"v{t}")
+        )
+
+    return dict(suporte2_K), registros_consolidados
+
+
+# ==============================================================================
+# DP DA COSTURA CENTRAL EXCLUSIVA E SIMETRIA DE REVERSÃO (POLINOMIAL NO PIOR CASO)
+# ==============================================================================
+
+
+def construir_mapa_reverso_trincas(triples):
+    """
+    Mapeia cada índice de trinca `idx` em J para o índice da trinca reversa (c, b, a)^<-.
+    Como o grafo base G é não direcionado, toda trinca em J possui reversa em J.
+    """
+    indice_por_tupla = {tuple(t): idx for idx, t in enumerate(triples)}
+    rev_idx = {}
+    for idx, t in enumerate(triples):
+        t_rev = (t[2], t[1], t[0])
+        rev_idx[idx] = indice_por_tupla.get(t_rev)
+    return rev_idx
+
+
+def eh_grupo_canonico(u, t, rev_idx):
+    """
+    Quebra de simetria sob reversão (Proposição de Bijeção entre DAGs individuais):
+    processa apenas (u, t) <= (t^<-, u^<-).
+    """
+    u_rev = rev_idx.get(u)
+    t_rev = rev_idx.get(t)
+    if u_rev is None or t_rev is None:
+        return True
+    return (u, t) <= (t_rev, u_rev)
+
+
+def eh_grupo_autossimetrico(u, t, rev_idx):
+    """Verifica se (u, t) == (t^<-, u^<-)."""
+    u_rev = rev_idx.get(u)
+    t_rev = rev_idx.get(t)
+    if u_rev is None or t_rev is None:
+        return False
+    return (u, t) == (t_rev, u_rev)
+
+
+def gerar_pares_simetricos_janela(K):
+    """
+    Gera os pares simétricos (p_R, s_Q) da Lei Geral da Janela Central:
+        5 <= s_Q <= p_R <= K - 4   e   p_R + s_Q == K + 1.
+
+    - Regime I   (1 <= K <= 8): [] (Impossibilidade estrutural)
+    - Regime II  (K == 9):      [(5, 5)] (Colapso pontual, eixo r* = 5)
+    - Regime III (K >= 10):
+        * K = 2m + 1 (ímpar): (m + 1 + d, m + 1 - d) para d = 0 .. m - 4
+        * K = 2m     (par):   (m + 1 + d, m - d)     para d = 0 .. m - 5
+    """
+    if K <= 8:
+        return []
+
+    if K == 9:
+        return [(5, 5)]
+
+    pares = []
+    if K % 2 == 1:
+        # K = 2m + 1 -> eixo único r* = m + 1
+        m = K // 2
+        eixo = m + 1
+        max_delta = (K - 4) - eixo  # == m - 4
+        for delta in range(0, max_delta + 1):
+            p_R = eixo + delta
+            s_Q = eixo - delta
+            pares.append((p_R, s_Q))
+    else:
+        # K = 2m -> núcleo central duplo {m, m + 1}
+        m = K // 2
+        max_delta = (K - 4) - (m + 1)  # == m - 5
+        for delta in range(0, max_delta + 1):
+            p_R = (m + 1) + delta
+            s_Q = m - delta
+            pares.append((p_R, s_Q))
+
+    return pares
+
+
+def converter_dag_para_camadas(dag_R):
+    """Adapta `dag_R` (formato construir_dag_e_testemunha_R) para dag_layers[r][v] -> [w]."""
+    K = dag_R["K"]
+    succs_dag = dag_R["succs_dag"]
+    dag_layers = {r: defaultdict(list) for r in range(1, K)}
+    for (r, v), vizs in succs_dag.items():
+        dag_layers[r][v].extend(vizs)
+    return dag_layers
+
+
+def analisar_costura_central_exclusiva_global(registros_completos, triples, K):
+    """
+    Distingue a costura central exclusiva na janela 5 <= s_Q <= p_R <= K - 4
+    com p_R + s_Q == K + 1 e quebra de simetria (u, t) <= (t^<-, u^<-):
+    - Evita contar a mesma cadeia física múltiplas vezes por pares (R, Q) redundantes;
+    - Exige que a transição na costura central seja estritamente cruzada
+      (nenhum DAG individual isolado sustenta a passagem completa pela janela central).
+    """
+    rev_idx = construir_mapa_reverso_trincas(triples)
+    pares_simetricos = gerar_pares_simetricos_janela(K)
+    paridade = "PAR" if K % 2 == 0 else "IMPAR"
+
+    if K <= 8 or not pares_simetricos:
+        return {
+            "K": K,
+            "k_paridade": paridade,
+            "pares_simetricos": [],
+            "grupos_canonicos_avaliados": 0,
+            "grupos_canonicos_ativos": 0,
+            "total_global_cruzadas": 0,
+            "total_por_par_global": {},
+        }
+
+    dags_por_grupo = defaultdict(list)
+    for reg in registros_completos:
+        dags_por_grupo[(reg["u"], reg["t"])].append(reg["dag"])
+
+    grupos_canonicos_avaliados = 0
+    grupos_canonicos_ativos = 0
+    total_global_cruzadas = 0
+    total_por_par_global = {par: 0 for par in pares_simetricos}
+
+    for (u, t), dags_grupo in sorted(dags_por_grupo.items()):
+        if not eh_grupo_canonico(u, t, rev_idx):
+            continue
+
+        grupos_canonicos_avaliados += 1
+        if len(dags_grupo) < 2:
+            continue
+
+        # 1. Constrói a união U(u, t) por camadas (estados e arcos presentes em ao menos um DAG)
+        estados_U = {r: set() for r in range(1, K + 1)}
+        arcos_U = {r: defaultdict(set) for r in range(1, K)}
+        dags_layers = []
+
+        for dag in dags_grupo:
+            layers = converter_dag_para_camadas(dag)
+            dags_layers.append(layers)
+            for r, nos in dag["estados_ativos"].items():
+                estados_U[r].update(nos)
+            for r in range(1, K):
+                for v, vizs in layers[r].items():
+                    arcos_U[r][v].update(vizs)
+
+        # 2. DP direta e reversa na UNIÃO U(u, t) (conta cada cadeia física de U uma única vez)
+        dp_U_pref = {r: defaultdict(int) for r in range(1, K + 1)}
+        dp_U_pref[1][u] = 1
+        for r in range(1, K):
+            for v, qtd in dp_U_pref[r].items():
+                if qtd:
+                    for w in arcos_U[r][v]:
+                        dp_U_pref[r + 1][w] += qtd
+
+        dp_U_suf = {r: defaultdict(int) for r in range(1, K + 1)}
+        dp_U_suf[K][t] = 1
+        for r in range(K - 1, 0, -1):
+            for v, vizs in arcos_U[r].items():
+                soma = sum(dp_U_suf[r + 1][w] for w in vizs)
+                if soma:
+                    dp_U_suf[r][v] = soma
+
+        # 3. Avalia costura central exclusiva nos pares simétricos (p_R, s_Q)
+        fator_espelho = 1 if eh_grupo_autossimetrico(u, t, rev_idx) else 2
+        grupo_teve_cruzamento = False
+
+        for p_R, s_Q in pares_simetricos:
+            if s_Q == p_R:
+                r_star = p_R
+                arcos_entrada_por_v = defaultdict(set)
+                arcos_saida_por_v = defaultdict(set)
+                pares_arcos_mesmo_dag = set()
+
+                for layers in dags_layers:
+                    entradas_dag = defaultdict(set)
+                    for a, vizs in layers[r_star - 1].items():
+                        for v in vizs:
+                            arcos_entrada_por_v[v].add(a)
+                            entradas_dag[v].add(a)
+                    for v, vizs in layers[r_star].items():
+                        for b in vizs:
+                            arcos_saida_por_v[v].add(b)
+                            for a in entradas_dag.get(v, ()):
+                                pares_arcos_mesmo_dag.add((a, v, b))
+
+                soma_par = 0
+                for v in estados_U[r_star]:
+                    for a in arcos_entrada_por_v[v]:
+                        qtd_pref_a = dp_U_pref[r_star - 1][a]
+                        if qtd_pref_a == 0:
+                            continue
+                        for b in arcos_saida_por_v[v]:
+                            if (a, v, b) in pares_arcos_mesmo_dag:
+                                continue
+                            qtd_suf_b = dp_U_suf[r_star + 1][b]
+                            if qtd_suf_b > 0:
+                                soma_par += qtd_pref_a * qtd_suf_b
+
+                if soma_par > 0:
+                    grupo_teve_cruzamento = True
+                    total_por_par_global[(p_R, s_Q)] += soma_par * fator_espelho
+                    total_global_cruzadas += soma_par * fator_espelho
+            else:
+                # Caso K >= 10 com sobreposição simétrica [s_Q, p_R] (p_R + s_Q == K + 1):
+                # Verifica caminhos em U(u,t) que atravessam [s_Q - 1, p_R + 1] mas
+                # não são sustentados de ponta a ponta nesse intervalo por nenhum DAG individual.
+                soma_par = 0
+                caminhos_mesmo_dag = defaultdict(int)
+                for layers in dags_layers:
+                    for a in layers[s_Q - 1]:
+                        alc_dag = {a: 1}
+                        for r in range(s_Q - 1, p_R + 1):
+                            prox_dag = defaultdict(int)
+                            for v, c in alc_dag.items():
+                                for w in layers[r].get(v, ()):
+                                    prox_dag[w] += c
+                            alc_dag = prox_dag
+                            if not alc_dag:
+                                break
+                        for b, ways_d in alc_dag.items():
+                            if ways_d > 0:
+                                caminhos_mesmo_dag[(a, b)] = max(
+                                    caminhos_mesmo_dag[(a, b)], ways_d
+                                )
+
+                for a, vizs_a in arcos_U[s_Q - 1].items():
+                    qtd_pref_a = dp_U_pref[s_Q - 1][a]
+                    if qtd_pref_a == 0:
+                        continue
+                    alc_U = {v_s: 1 for v_s in vizs_a}
+                    for r in range(s_Q, p_R):
+                        prox_U = defaultdict(int)
+                        for v, c in alc_U.items():
+                            for w in arcos_U[r][v]:
+                                prox_U[w] += c
+                        alc_U = prox_U
+                        if not alc_U:
+                            break
+                    for v_p, ways_seg in alc_U.items():
+                        if ways_seg == 0:
+                            continue
+                        for b in arcos_U[p_R][v_p]:
+                            qtd_suf_b = dp_U_suf[p_R + 1][b]
+                            if qtd_suf_b == 0:
+                                continue
+                            if (a, b) in caminhos_mesmo_dag:
+                                continue
+                            soma_par += qtd_pref_a * ways_seg * qtd_suf_b
+
+                if soma_par > 0:
+                    grupo_teve_cruzamento = True
+                    total_por_par_global[(p_R, s_Q)] += soma_par * fator_espelho
+                    total_global_cruzadas += soma_par * fator_espelho
+
+        if grupo_teve_cruzamento:
+            grupos_canonicos_ativos += 1
+
+    return {
+        "K": K,
+        "k_paridade": paridade,
+        "pares_simetricos": pares_simetricos,
+        "grupos_canonicos_avaliados": grupos_canonicos_avaliados,
+        "grupos_canonicos_ativos": grupos_canonicos_ativos,
+        "total_global_cruzadas": total_global_cruzadas,
+        "total_por_par_global": total_por_par_global,
+    }
+
+
+def calcular_metricas_finais(N_K, I_hat_K, Z_K):
+    """
+    Calcula I_K e H_K descontando obrigatoriamente as cadeias cruzadas de defeito zero Z_K:
+        I_K = I_hat_K - Z_K
+        H_K = N_K - I_K
+    """
+    I_K = max(0, I_hat_K - Z_K)
+    H_K = N_K - I_K
+    return {
+        "N_K": N_K,
+        "I_hat_K": I_hat_K,
+        "Z_K": Z_K,
+        "I_K": I_K,
+        "H_K": H_K,
+    }
 
 
 def main():
@@ -618,20 +792,57 @@ def main():
     pred = build_pred(adj_triples)
 
     camadas_F, camadas_B, W = dp_camadas_e_segmentos(adj_triples, pred, K)
+    N_K = calcular_N_K(camadas_F, K)
     S_permitidos = set(range(len(triples)))
 
-    total_originais = construir_suporte2(
-        triples,
-        adj_triples,
-        pred,
-        camadas_F,
-        camadas_B,
-        W,
-        K,
+    registros_completos = coletar_registros_por_par(
+        triples=triples,
+        adj_triples=adj_triples,
+        pred=pred,
+        camadas_F=camadas_F,
+        camadas_B=camadas_B,
+        W=W,
+        K=K,
         S=S_permitidos,
     )
 
-    print(f"Originais (mask != 0, cobertas por >=1 registro): {total_originais}")
+    suporte2_K, registros_consolidados = construir_suporte2(registros_completos)
+
+    I_hat_K = sum(
+        item["total_cadeias_unicas"] for item in registros_consolidados
+    )
+
+    dist_global_k = defaultdict(int)
+    for item in registros_consolidados:
+        for k, qtd in item["distribuicao_k"].items():
+            dist_global_k[k] += qtd
+
+    # Execução da DP da Costura Central Exclusiva com Simetria de Reversão
+    res_dp_exclusiva = analisar_costura_central_exclusiva_global(
+        registros_completos=registros_completos,
+        triples=triples,
+        K=K,
+    )
+
+    Z_K = res_dp_exclusiva["total_global_cruzadas"]
+    metricas = calcular_metricas_finais(N_K=N_K, I_hat_K=I_hat_K, Z_K=Z_K)
+
+    print(f"n = {n}, K = {K}, |J| = {len(triples)}")
+    print(f"Registros individuais coletados: {len(registros_completos)}")
+    print(f"Grupos (u, t) consolidados no Suporte 2: {len(registros_consolidados)}")
+    print(f"Distribuição global por k (bruta): {dict(sorted(dist_global_k.items()))}")
+    print("-" * 65)
+    print(f"DP Costura Central Exclusiva | K = {K} ({res_dp_exclusiva['k_paridade']})")
+    print(f"Pares simétricos da janela [5, {K - 4}]: {res_dp_exclusiva['pares_simetricos']}")
+    print(f"Grupos canônicos avaliados: {res_dp_exclusiva['grupos_canonicos_avaliados']}")
+    print(f"Grupos canônicos com costura central exclusiva: {res_dp_exclusiva['grupos_canonicos_ativos']}")
+    print(f"Distribuição por par (p_R, s_Q): {res_dp_exclusiva['total_por_par_global']}")
+    print("-" * 65)
+    print(f"N_K (cadeias válidas totais em ADJ): {metricas['N_K']}")
+    print(f"I_hat_K (consolidadas no Suporte 2): {metricas['I_hat_K']}")
+    print(f"Z_K (cruzadas de defeito zero descontadas): {metricas['Z_K']}")
+    print(f"I_K = I_hat_K - Z_K (inválidas reais): {metricas['I_K']}")
+    print(f"H_K = N_K - I_K (caminhos Hamiltonianos): {metricas['H_K']}")
 
 
 if __name__ == "__main__":
